@@ -51,12 +51,16 @@ modules:
       seeds_to_avg_over: UseRandomSeeds
       sd_ylims: [ 0.0, 9.5 ]
       tt_ylims: [ 0.0, 38.5 ]
+      overwrites:
+        resume_failed: false
 
   - plot_tt_and_sd_deviation_to_nash_scatterplots:
       type: PlotTtAndSdDeviationToNashScatterplotsOverBeta
       seeds_to_avg_over: UseRandomSeeds
       sd_ylims: [ 0.0, 9.45 ]
       tt_ylims: [ 0.0, 35.05 ]
+      overwrites:
+        resume_failed: false
 
   #  Plot the differences to the original java runs
   - plot_tt_and_sd_diff_to_original_java_per_seed:

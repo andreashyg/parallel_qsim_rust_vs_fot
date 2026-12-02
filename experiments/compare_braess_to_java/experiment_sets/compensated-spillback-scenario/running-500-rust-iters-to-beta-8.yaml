@@ -80,23 +80,3 @@ modules:
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       seeds_to_avg_over: UseRandomSeeds
-  #  Plot the differences to the original java runs
-  - plot_tt_and_sd_diff_to_original_java_per_seed:
-      type: PlotTtAndSdDiffPerSeed
-      minus_what: "OriginalScenarioOutput"
-      sd_ylims: [ -1.0, 1.0 ]
-      tt_ylims: [ -3.3, 4.7 ]
-      # Note: cannot use placeholder {file_name_end} here, since the original java runs don't have a use_random_seed,
-      # but the automatic replacement would think so, since the experiment set has use_random_seed parameters otherwise.
-      secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
-      secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
-  - plot_tt_and_sd_avgd_over_seeds_diff_to_original_java:
-      type: PlotTtAndSdAvgdOverSeedsDiff
-      minus_what: "OriginalScenarioOutput"
-      sd_ylims: [ -1.0, 1.0 ]
-      tt_ylims: [ -3.3, 4.7 ]
-      # Note: cannot use placeholder {file_name_end} here, since the original java runs don't have a use_random_seed,
-      # but the automatic replacement would think so, since the experiment set has use_random_seed parameters otherwise.
-      secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
-      secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1-to-beta-8/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
-      seeds_to_avg_over: UseRandomSeeds

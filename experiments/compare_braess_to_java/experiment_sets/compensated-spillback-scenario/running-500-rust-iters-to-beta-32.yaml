@@ -1,6 +1,6 @@
 # Setup
 globals:
-  experiment_set_name: running-500-rust-iters-to-beta-8
+  experiment_set_name: running-500-rust-iters-to-beta-32
   base_output_dir: ./../../runs-svn/Abschlussarbeiten/2026/andreas-hygrell-rust-vs-fot/compare-braess-to-java/compensated-spillback-scenario
   max_parallel_jobs: 0
   # the following two patterns are used in multiple modules, so they are defined here to avoid repetition.
@@ -12,7 +12,7 @@ globals:
   per_veh_data_csv_path_pattern: "{common_extracted_data_pattern}/perVehData{file_name_end}.csv"
 
 param_sweep:
-  betas: [ 1, 2, 4, 8 ] #, 16, 32, 64 ]
+  betas: [ 1, 2, 4, 8, 16, 32 ] # , 64 ]
   read_from_random_seed_indices: [ 1 ]
   use_random_seeds: [ 42 , 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61 ]
 

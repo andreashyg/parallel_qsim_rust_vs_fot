@@ -24,7 +24,7 @@ modules:
   - run_dresden_scenario:
       type: RunDresdenScenario
       iterations: 500
-      sample_size: 0.01
+      sample_size: 0.1
       overwrite_mode: FailIfDirectoryExists
       num_parts: 3
       bin_size: 900.0

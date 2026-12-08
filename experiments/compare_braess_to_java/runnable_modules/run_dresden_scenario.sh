@@ -18,8 +18,9 @@ run_dresden_experiment_case() {
   local num_parts="${10}"
   local bin_size="${11}"
   local multiply_bin_size_by_one_over_beta="${12}"
+  local upscale_population_by="${13}"
 
-  echo "Running rust simulation with parameters: beta=${beta}, rust_seed=${rust_seed}, num_iterations=${num_iterations}, sample_size=${sample_size}, num_parts=${num_parts}"
+  echo "Running rust simulation with parameters: beta=${beta}, rust_seed=${rust_seed}, num_iterations=${num_iterations}, sample_size=${sample_size}, num_parts=${num_parts}, upscale_population_by=${upscale_population_by}"
 
   local delete_output_dir_arg=()
   if [ "$delete_output_dir_if_existing" = true ]; then
@@ -42,6 +43,7 @@ run_dresden_experiment_case() {
     --sample-size "$sample_size" \
     --num-parts "$num_parts" \
     --bin-size "$bin_size" \
+    --upscale-population-by "$upscale_population_by" \
     "${multiply_bin_size_by_one_over_beta_arg[@]}" \
     "${delete_output_dir_arg[@]}"
   then

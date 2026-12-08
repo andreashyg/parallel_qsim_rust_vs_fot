@@ -28,6 +28,7 @@ modules:
       num_parts: 8
       bin_size: 900.0
       multiply_bin_size_by_one_over_beta: false
+      upscale_population_by: 1
 
   - extract_avg_link_tt_from_events_with_bin_size_10:
       type: ExtractAvgLinkTravelTimeFromEvents

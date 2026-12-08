@@ -386,6 +386,7 @@ pub struct RunDresdenScenario {
     pub num_parts: usize,
     pub bin_size: f64,
     pub multiply_bin_size_by_one_over_beta: bool,
+    pub upscale_population_by: usize,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -711,6 +712,7 @@ impl Module for RunDresdenScenario {
             self.num_parts.to_string(),
             self.bin_size.to_string(),
             self.multiply_bin_size_by_one_over_beta.to_string(),
+            self.upscale_population_by.to_string(),
         ]))
     }
 

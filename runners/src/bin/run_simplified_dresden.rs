@@ -74,7 +74,7 @@ struct CommandLineArgs {
     /// NOTE: the sample_size parameter must be set accordingly. E.g., if using a 10 % sample, and
     /// upscale_factor = 10, then the sample_size must be set to 1.0, since the 10 % sample will be
     /// upscaled to a 100 % sample.
-    #[arg(long, default_value_t = 1)]
+    #[arg(long)]
     upscale_population_by: usize,
 }
 

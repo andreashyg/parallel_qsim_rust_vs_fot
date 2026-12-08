@@ -68,6 +68,14 @@ struct CommandLineArgs {
     /// whether or not to multiply the bin size by 1/beta, where beta is the time step parameter.
     #[arg(long)]
     multiply_bin_size_by_one_over_beta: bool,
+    /// artificially upscale the population by this factor, by duplicating the population and vehicles.
+    /// This is NOT the same as refinement, since this will not change the pce or the time steps.
+    /// This should be used to artificially create scenarios that we don't have, such as a 100 % sample
+    /// NOTE: the sample_size parameter must be set accordingly. E.g., if using a 10 % sample, and
+    /// upscale_factor = 10, then the sample_size must be set to 1.0, since the 10 % sample will be
+    /// upscaled to a 100 % sample.
+    #[arg(long, default_value_t = 1)]
+    upscale_population_by: usize,
 }
 
 fn main() {
@@ -479,10 +487,17 @@ fn main() {
         vehicle.pce = vehicle.pce / (beta * beta) as f64;
     }
 
-    // We will also need to have beta^2 as many vehicles to keep the same flow, since we scaled down
-    // the vehicle sizes. This also means that we need to have beta^2 as many persons, since the
+    // We will need to create copies of the population, and their vehicles, for up to two reasons:
+    // 1. If we want to upscale the population, we will need to create copies of the population and
+    // their vehicles.
+    // 2. We will also need to have beta^2 as many vehicles to keep the same flow, since we scaled down
+    // the vehicle sizes as part of the refinement. This also means that we need to have beta^2 as many persons, since the
     // persons are the ones that use the vehicles.
-    let needed_copies_of_persons_and_vehs = beta * beta - 1; // -1 since one copy already exists
+    // The numbers multiply.
+    // Note that only the second reason is coupled with decreasing pce and length of vehicles, since the
+    // upscaling is expected to be done together with increasing the sample_size parameter, which will
+    // in turn increase the capacities of the links, which will ensure that the flow stays the same.
+    let needed_copies_of_persons_and_vehs = (args.upscale_population_by * beta * beta) - 1; // -1 since one copy already exists
 
     // Since mutating an internal population is not really possible (not pub interface), we will
     // instead read the population file into an IOPopulation, mutate it, and only then convert it to
@@ -606,7 +621,7 @@ fn main() {
         num_dontroute_persons, num_deleted_routes
     );
 
-    // create beta*beta - 1 copies of all persons and vehicles
+    // create upscale_population_by * beta*beta - 1 copies of all persons and vehicles
 
     // collect the copies of the persons here
     let mut new_persons = Vec::new();

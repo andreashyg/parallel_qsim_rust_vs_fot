@@ -16,6 +16,7 @@ use polars::prelude::*;
 // So we import the one we want explicitly here, with a custom name.
 use polars_lazy::prelude::sum_horizontal as polars_lazy_sum_horizontal;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::collections::hash_map::Entry;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -70,18 +71,19 @@ impl LinkToPathMap {
     }
 }
 
-pub struct LinksToMeasureTimeOnList(IntSet<Id<Link>>);
+/// A set of links on which to measure travel time. Each link comes with a set of indices of paths that include that link
+pub struct LinksToMeasureTimeOnSet(BTreeSet<(Id<Link>, BTreeSet<u32>)>);
 
-impl LinksToMeasureTimeOnList {
+impl LinksToMeasureTimeOnSet {
     pub fn named(name: &str) -> Result<Self, UnimplementedNamedMapError> {
         match name.to_lowercase().as_str() {
-            "braess" => Ok(LinksToMeasureTimeOnList(IntSet::from_iter([
-                Id::create("1_2"),
-                Id::create("2_3"),
-                Id::create("2_4"),
-                Id::create("3_4"),
-                Id::create("3_5"),
-                Id::create("4_5"),
+            "braess" => Ok(LinksToMeasureTimeOnSet(BTreeSet::from_iter([
+                (Id::create("1_2"), BTreeSet::from_iter([0, 1, 2])),
+                (Id::create("2_3"), BTreeSet::from_iter([0, 1])),
+                (Id::create("2_4"), BTreeSet::from_iter([2])),
+                (Id::create("3_4"), BTreeSet::from_iter([1])),
+                (Id::create("3_5"), BTreeSet::from_iter([0])),
+                (Id::create("4_5"), BTreeSet::from_iter([1, 2])),
             ]))),
             _ => Err(UnimplementedNamedMapError(format!(
                 "No links to measure time between set with name {} implemented",
@@ -101,8 +103,9 @@ pub struct TravelTimeAndSumDepPerPathCSVWriter {
     time_data_per_vehicle_cache: IntMap<Id<InternalVehicle>, IntMap<Id<Link>, TimeStatus>>,
     /// map from link ids to an integer representing a path
     link_to_path_lookup: LinkToPathMap, // = IntMap<Id<Link>, usize>
-    /// set of links on which to measure the time
-    links_to_measure_time_on_set: LinksToMeasureTimeOnList, // = IntSet<Id<Link>>
+    /// set of links on which to measure the time. Every link comes with a set of path indices on
+    /// on which the link is contained.
+    links_to_measure_time_on_set: LinksToMeasureTimeOnSet, // = BTreeet<(Id<Link>, BTreeSet<u32>)>
     /// path to the csv file into which travel times are written
     tt_output_csv_path: PathBuf,
     /// path to the csv file into which summed departures are written
@@ -117,7 +120,7 @@ pub struct TravelTimeAndSumDepPerPathCSVWriter {
 impl TravelTimeAndSumDepPerPathCSVWriter {
     pub fn new(
         link_to_path_map: LinkToPathMap,
-        links_to_measure_time_on_list: LinksToMeasureTimeOnList,
+        links_to_measure_time_on_list: LinksToMeasureTimeOnSet,
         tt_csv_path: impl AsRef<Path>,
         sd_csv_path: impl AsRef<Path>,
         per_veh_data_csv_path: impl AsRef<Path>,
@@ -241,7 +244,12 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             }
         }
         // check if the entered link is one of the links on which we want to measure travel time
-        if self.links_to_measure_time_on_set.0.contains(&e.link) {
+        if self
+            .links_to_measure_time_on_set
+            .0
+            .iter()
+            .any(|(link, _set_of_path_indices)| link == &e.link)
+        {
             // if yes, go into time cache for this vehicle...
             match self.time_data_per_vehicle_cache.entry(e.vehicle.clone()) {
                 // if the vehicle is already in the time cache, check if it has already entered this link
@@ -296,7 +304,12 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
     }
 
     pub fn on_left_link(&mut self, e: &LinkLeaveEvent) {
-        if self.links_to_measure_time_on_set.0.contains(&e.link) {
+        if self
+            .links_to_measure_time_on_set
+            .0
+            .iter()
+            .any(|(link, _set_of_path_indices)| link == &e.link)
+        {
             match self.time_data_per_vehicle_cache.entry(e.vehicle.clone()) {
                 Entry::Occupied(mut time_cache_per_link_for_vehicle) => {
                     match time_cache_per_link_for_vehicle
@@ -404,8 +417,8 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
                     );
                     return false;
                 }
-                let all_entered_links_exited =
-                    self.links_to_measure_time_on_set.0.iter().all(|link| {
+                let all_entered_links_exited = self.links_to_measure_time_on_set.0.iter().all(
+                    |(link, _set_of_path_indices)| {
                         match time_data.get(link) {
                             Some(TimeStatus::HasExited(_travel_time)) => true,
                             Some(TimeStatus::HasEntered(entry_time)) => {
@@ -418,7 +431,8 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
                             }
                             None => true, // it is normal behavior if a vehicle did not enter a link
                         }
-                    });
+                    },
+                );
                 all_entered_links_exited
             })
             .collect::<IntMap<&Id<InternalVehicle>, &IntMap<Id<Link>, TimeStatus>>>();
@@ -472,7 +486,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
         .expect("Failed to create vehicle DataFrame");
 
         // for every link that we are tracking travel time on, add a column to the vehicle DataFrame with the travel time on that link
-        for link in self.links_to_measure_time_on_set.0.iter() {
+        for (link, _set_of_path_indices) in self.links_to_measure_time_on_set.0.iter() {
             let link_tt_col = veh_df
                 .column("vehicle_id")
                 .expect("Failed to get vehicle_id column")
@@ -519,26 +533,39 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
         };
 
         // define how to aggregate the data for all vehicles with the same departure time
-        let aggs = unique_path_indices // go through all path indices
-            .iter()
-            .copied()
-            .map(|path_index| {
-                // for each path index, aggregate mean travel times
-                col("travel_time")
-                    .filter(col("path_index").eq(lit(path_index as u32)))
-                    .mean()
-                    .alias(format!("avg_travel_time_path_{}", path_index))
-            })
-            // then also aggregate the mean travel time for all vehicles, regardless of path
-            .chain(std::iter::once(
-                col("travel_time").mean().alias("avg_travel_time"),
-            ))
-            .chain(self.links_to_measure_time_on_set.0.iter().map(|link| {
-                col(format!("travel_time_on_link_{}", link))
-                    .mean()
-                    .alias(format!("avg_travel_time_on_link_{}", link))
-            }))
-            .collect::<Vec<_>>();
+        let aggs =
+            unique_path_indices // go through all path indices
+                .iter()
+                .copied()
+                .map(|path_index| {
+                    // for each path index, aggregate mean travel times
+                    col("travel_time")
+                        .filter(col("path_index").eq(lit(path_index as u32)))
+                        .mean()
+                        .alias(format!("avg_travel_time_path_{}", path_index))
+                })
+                // then also aggregate the mean travel time for all vehicles, regardless of path
+                .chain(std::iter::once(
+                    col("travel_time").mean().alias("avg_travel_time"),
+                ))
+                .chain(self.links_to_measure_time_on_set.0.iter().map(
+                    |(link, set_of_path_indices)| {
+                        // first, assume that for every row in the dataframe, the path index is not in the set of path indices for this link
+                        let mut path_index_is_in_set = lit(false);
+                        // then go through the set of path indices for this link
+                        for path_index in set_of_path_indices {
+                            // update each row with "or" logic
+                            path_index_is_in_set =
+                                path_index_is_in_set.or(col("path_index").eq(lit(*path_index)));
+                        }
+                        // now, filter the travel time on this link by the path index being in the set
+                        col(format!("travel_time_on_link_{}", link))
+                            .filter(path_index_is_in_set)
+                            .mean()
+                            .alias(format!("avg_travel_time_on_link_{}", link))
+                    },
+                ))
+                .collect::<Vec<_>>();
 
         let tt_df = veh_df
             .clone()
@@ -644,7 +671,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
 
     pub fn register_fn(
         link_to_path_map: LinkToPathMap,
-        links_to_measure_time_on_list: LinksToMeasureTimeOnList,
+        links_to_measure_time_on_list: LinksToMeasureTimeOnSet,
         tt_csv_path: impl AsRef<Path> + Send + 'static,
         sd_csv_path: impl AsRef<Path> + Send + 'static,
         per_veh_data_csv_path: impl AsRef<Path> + Send + 'static,
@@ -690,7 +717,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
 #[cfg(test)]
 mod test {
     use crate::trav_time_cum_flow_event_extraction::{
-        LinkToPathMap, LinksToMeasureTimeOnList, TravelTimeAndSumDepPerPathCSVWriter,
+        LinkToPathMap, LinksToMeasureTimeOnSet, TravelTimeAndSumDepPerPathCSVWriter,
     };
     use matsim_rust::simulation::events::EventsManager;
     use matsim_rust::simulation::events::utils::read_events;
@@ -727,7 +754,7 @@ mod test {
         let mut event_mgr = EventsManager::new();
         let register_fn = TravelTimeAndSumDepPerPathCSVWriter::register_fn(
             LinkToPathMap::named("braess").unwrap(),
-            LinksToMeasureTimeOnList::named("braess").unwrap(),
+            LinksToMeasureTimeOnSet::named("braess").unwrap(),
             tt_output_path.clone(),
             sd_output_path.clone(),
             per_veh_data_output_path.clone(),

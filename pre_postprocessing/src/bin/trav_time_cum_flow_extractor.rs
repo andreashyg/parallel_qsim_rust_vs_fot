@@ -4,7 +4,7 @@ use matsim_rust::simulation::events::utils::{read_events, read_partitioned_event
 use matsim_rust::simulation::id;
 use matsim_rust::simulation::logging::init_std_out_logging_thread_local;
 use pre_postprocessing::trav_time_cum_flow_event_extraction::{
-    LinkToPathMap, LinksToMeasureTimeOnList, TravelTimeAndSumDepPerPathCSVWriter,
+    LinkToPathMap, LinksToMeasureTimeOnSet, TravelTimeAndSumDepPerPathCSVWriter,
 };
 use pre_postprocessing::utils::{
     replace_file_name_end_placeholder_in_path_pattern, replace_placeholders_in_path_pattern,
@@ -184,7 +184,7 @@ fn main() {
     let link_to_path_map = LinkToPathMap::named(args.link_to_path_map_name.as_str())
         .expect("Failed to load link to path map");
     let links_to_measure_time_on_list =
-        LinksToMeasureTimeOnList::named(args.link_to_path_map_name.as_str())
+        LinksToMeasureTimeOnSet::named(args.link_to_path_map_name.as_str())
             .expect("Failed to load links to measure time on list");
 
     let ttppsd_register_fn = TravelTimeAndSumDepPerPathCSVWriter::register_fn(
@@ -228,8 +228,9 @@ fn main() {
     event_mgr.finish();
 
     info!(
-        "Event data extractor finished writing event data to files {},\n{}",
+        "Event data extractor finished writing event data to files {},\n{},\n{}",
         tt_output_file_path.display(),
-        sd_output_file_path.display()
+        sd_output_file_path.display(),
+        per_veh_data_csv_output_path.display()
     );
 }

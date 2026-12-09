@@ -7,7 +7,7 @@ use matsim_rust::simulation::id::Id;
 use matsim_rust::simulation::scenario::network::Link;
 use matsim_rust::simulation::scenario::vehicles::InternalVehicle;
 use matsim_rust::simulation::time::SimTime;
-use nohash_hasher::{IntMap, IntSet};
+use nohash_hasher::IntMap;
 use polars::df;
 use polars::prelude::*;
 // this function is technically automatically imported in the prelude above, but it is ambiguous,
@@ -16,8 +16,8 @@ use polars::prelude::*;
 // So we import the one we want explicitly here, with a custom name.
 use polars_lazy::prelude::sum_horizontal as polars_lazy_sum_horizontal;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{File, create_dir_all};
@@ -112,6 +112,10 @@ pub struct TravelTimeAndSumDepPerPathCSVWriter {
     sd_output_csv_path: PathBuf,
     /// path to the per-vehicle csv file into which their travel times and path data is written
     per_veh_data_csv_path: PathBuf,
+    /// path to the csv file into which the number of vehicles on measured links over time is written
+    num_veh_on_links_csv_path: PathBuf,
+    /// per link and timestamp, records +1 (enter) and -1 (leave) deltas for active vehicle counts
+    link_count_deltas: IntMap<Id<Link>, BTreeMap<SimTime, i32>>,
     /// parameter `beta` that was used when simulating the scenario; this is used to scale the
     /// summed departures value (we want it to be given in PCU's/PCE's)
     beta: usize,
@@ -124,6 +128,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
         tt_csv_path: impl AsRef<Path>,
         sd_csv_path: impl AsRef<Path>,
         per_veh_data_csv_path: impl AsRef<Path>,
+        num_veh_on_links_csv_path: impl AsRef<Path>,
         beta: usize,
     ) -> Self {
         Self {
@@ -134,8 +139,19 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             tt_output_csv_path: tt_csv_path.as_ref().to_owned(),
             sd_output_csv_path: sd_csv_path.as_ref().to_owned(),
             per_veh_data_csv_path: per_veh_data_csv_path.as_ref().to_owned(),
+            num_veh_on_links_csv_path: num_veh_on_links_csv_path.as_ref().to_owned(),
+            link_count_deltas: IntMap::default(),
             beta,
         }
+    }
+
+    fn update_link_count_delta(&mut self, link: &Id<Link>, time: SimTime, delta: i32) {
+        let deltas_for_link = self
+            .link_count_deltas
+            .entry(link.clone())
+            .or_insert_with(BTreeMap::new);
+        let entry = deltas_for_link.entry(time).or_insert(0);
+        *entry += delta;
     }
 
     /// when processing vehicle enters traffic event, store that the vehicle has departed
@@ -250,6 +266,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             .iter()
             .any(|(link, _set_of_path_indices)| link == &e.link)
         {
+            self.update_link_count_delta(&e.link, e.time, 1);
             // if yes, go into time cache for this vehicle...
             match self.time_data_per_vehicle_cache.entry(e.vehicle.clone()) {
                 // if the vehicle is already in the time cache, check if it has already entered this link
@@ -310,6 +327,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             .iter()
             .any(|(link, _set_of_path_indices)| link == &e.link)
         {
+            self.update_link_count_delta(&e.link, e.time, -1);
             match self.time_data_per_vehicle_cache.entry(e.vehicle.clone()) {
                 Entry::Occupied(mut time_cache_per_link_for_vehicle) => {
                     match time_cache_per_link_for_vehicle
@@ -617,6 +635,46 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             .unwrap()
             .alias("sum_departures_total")]);
 
+        let all_times = self
+            .link_count_deltas
+            .values()
+            .flat_map(|deltas| deltas.keys().copied())
+            .collect::<BTreeSet<_>>();
+        let all_times_vec = all_times.into_iter().collect::<Vec<_>>();
+
+        let mut num_veh_on_links_df = df!(
+            "time" => all_times_vec
+                .iter()
+                .map(|time| time.as_duration().as_secs_f64())
+                .collect::<Vec<_>>(),
+        )
+        .expect("Failed to create base num_vehicles_on_links DataFrame");
+
+        for (link, _set_of_path_indices) in &self.links_to_measure_time_on_set.0 {
+            let deltas = self
+                .link_count_deltas
+                .get(link)
+                .cloned()
+                .unwrap_or_else(BTreeMap::new);
+            let mut running_count = 0i64;
+            let counts = all_times_vec
+                .iter()
+                .map(|time| {
+                    if let Some(delta) = deltas.get(time) {
+                        running_count += *delta as i64;
+                    }
+                    running_count
+                })
+                .collect::<Vec<_>>();
+
+            num_veh_on_links_df
+                .with_column(Column::new(
+                    format!("num_vehicles_on_link_{}", link).into(),
+                    counts,
+                ))
+                .expect("Failed to add num vehicles on link column");
+        }
+
         create_dir_all(
             self.tt_output_csv_path
                 .parent()
@@ -648,8 +706,6 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
             )
             .expect("Failed to write sd csv file");
 
-        println!("{}", veh_df);
-
         create_dir_all(
             self.per_veh_data_csv_path
                 .parent()
@@ -667,6 +723,23 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
                     .expect("Failed to sort vehicle DataFrame by departure time"),
             )
             .expect("Failed to write per vehicle data csv file");
+
+        create_dir_all(
+            self.num_veh_on_links_csv_path
+                .parent()
+                .expect("Failed to get parent directory of num vehicles on links csv path"),
+        )
+        .expect("Failed to create num vehicles on links csv output directory");
+
+        let mut file = File::create(&self.num_veh_on_links_csv_path)
+            .expect("Failed to create num vehicles on links csv file");
+        CsvWriter::new(&mut file)
+            .finish(
+                &mut num_veh_on_links_df
+                    .sort(["time"], SortMultipleOptions::default())
+                    .expect("Failed to sort num_vehicles_on_links DataFrame by time"),
+            )
+            .expect("Failed to write num vehicles on links csv file");
     }
 
     pub fn register_fn(
@@ -675,6 +748,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
         tt_csv_path: impl AsRef<Path> + Send + 'static,
         sd_csv_path: impl AsRef<Path> + Send + 'static,
         per_veh_data_csv_path: impl AsRef<Path> + Send + 'static,
+        num_veh_on_links_csv_path: impl AsRef<Path> + Send + 'static,
         beta: usize,
     ) -> Box<EventHandlerRegisterFn> {
         // register the function to extract event times from the simulation
@@ -686,6 +760,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
                     tt_csv_path,
                     sd_csv_path,
                     per_veh_data_csv_path,
+                    num_veh_on_links_csv_path,
                     beta,
                 )));
             let event_time_extractor_1 = event_time_extractor.clone();
@@ -747,6 +822,8 @@ mod test {
             .join("test_event_extractor_sum_departures.csv");
         let per_veh_data_output_path = PathBuf::from("./test_output/io/event_time_extraction")
             .join("test_event_extractor_per_vehicle_data.csv");
+        let num_veh_on_links_output_path = PathBuf::from("./test_output/io/event_time_extraction")
+            .join("test_event_extractor_num_vehicles_on_links.csv");
         create_dir_all(tt_output_path.parent().unwrap())
             .expect("Failed to create output directory");
 
@@ -758,6 +835,7 @@ mod test {
             tt_output_path.clone(),
             sd_output_path.clone(),
             per_veh_data_output_path.clone(),
+            num_veh_on_links_output_path.clone(),
             1,
         );
         register_fn(&mut event_mgr);
@@ -781,7 +859,7 @@ mod test {
         // traffic and leaves traffic times) of vehicles 0, 1, 2, 3, 16 and 28, respectively in the
         // simplified_braess_events.xml file; and the path the vehicles took
         // ┌────────────────┬─────────────────────┬────────────────────┬────────────────────┬─────────────────┐
-        // │ departure_time ┆ avg_travel_time_pat ┆ avg_travel_time_pa ┆ avg_travel_time_pa ┆ avg_travel_time │
+        // │ departure_time ┆ avg_travel_time_pat ┆ avg_travel_time_pa ┆ avg_travel_time_pa ┆ avg_travel_time │  and some further columsn for avg tt on specific links
         // │ ---            ┆ h_0                 ┆ th_1               ┆ th_2               ┆ ---             │
         // │ f64            ┆ ---                 ┆ ---                ┆ ---                ┆ f64             │
         // │                ┆ f64                 ┆ f64                ┆ f64                ┆                 │
@@ -799,6 +877,12 @@ mod test {
             "avg_travel_time_path_1" => &[Some(25.0), Some(27.0), Some(29.0), Some(31.0), None, None].to_vec(),
             "avg_travel_time_path_2" => &[None, None, None, None, Some(56.0), None].to_vec(),
             "avg_travel_time" => &[25.0, 27.0, 29.0, 31.0, 56.0, 67.0].to_vec(),
+            "avg_travel_time_on_link_3_5" => &[None, None, None, None, None, Some(40.0)].to_vec(),
+            "avg_travel_time_on_link_3_4" => &[Some(5.0), Some(6.0), Some(7.0), Some(8.0), None, None].to_vec(),
+            "avg_travel_time_on_link_2_4" => &[None, None, None, None, Some(40.0), None].to_vec(),
+            "avg_travel_time_on_link_1_2" => &[Some(5.0), Some(5.0), Some(5.0), Some(5.0), Some(5.0), Some(5.0)].to_vec(),
+            "avg_travel_time_on_link_2_3" => &[Some(5.0), Some(6.0), Some(7.0), Some(8.0), None, Some(17.0)].to_vec(),
+            "avg_travel_time_on_link_4_5" => &[Some(5.0), Some(5.0), Some(5.0), Some(5.0), Some(6.0), None].to_vec(),
         )
             .expect("Failed to create expected tt result DataFrame");
         assert_eq!(read_tt_csv, expected_tt_result);
@@ -843,15 +927,54 @@ mod test {
             .finish()
             .unwrap();
 
-        // FIXME these are just dummy values so far
+        // we expect:
+        // (should in theory be possible to verify by hand, but is a bit more tedious than the other two tables)
+        // ┌───────────┬───────────┬───────────┬───────────┬───┬───────────┬───────────┬───────────┬──────────┐
+        // │vehicle_id ┆ departure ┆ travel_ti ┆ path_inde ┆ … ┆ travel_ti ┆ travel_ti ┆ travel_ti ┆ travel_t │
+        // │           ┆ _time     ┆ me        ┆ x         ┆   ┆ me_on_lin ┆ me_on_lin ┆ me_on_lin ┆ ime_on_l │
+        // │ ---       ┆ ---       ┆ ---       ┆ ---       ┆   ┆ k_2_4     ┆ k_1_2     ┆ k_2_3     ┆ ink_4_5  │
+        // │ str       ┆ f64       ┆ f64       ┆ u32       ┆   ┆ ---       ┆ ---       ┆ ---       ┆ ---      │
+        // │           ┆           ┆           ┆           ┆   ┆ f64       ┆ f64       ┆ f64       ┆ f64      │
+        // ╞═══════════╪═══════════╪═══════════╪═══════════╪═══╪═══════════╪═══════════╪═══════════╪══════════╡
+        // │ 0         ┆ 0.0       ┆ 25.0      ┆ 1         ┆ … ┆ NaN       ┆ 5.0       ┆ 5.0       ┆ 5.0      │
+        // │ 1         ┆ 1.0       ┆ 27.0      ┆ 1         ┆ … ┆ NaN       ┆ 5.0       ┆ 6.0       ┆ 5.0      │
+        // │ 2         ┆ 2.0       ┆ 29.0      ┆ 1         ┆ … ┆ NaN       ┆ 5.0       ┆ 7.0       ┆ 5.0      │
+        // │ 3         ┆ 3.0       ┆ 31.0      ┆ 1         ┆ … ┆ NaN       ┆ 5.0       ┆ 8.0       ┆ 5.0      │
+        // │ 16        ┆ 16.0      ┆ 56.0      ┆ 2         ┆ … ┆ 40.0      ┆ 5.0       ┆ NaN       ┆ 6.0      │
+        // │ 28        ┆ 28.0      ┆ 67.0      ┆ 0         ┆ … ┆ NaN       ┆ 5.0       ┆ 17.0      ┆ NaN      │
+        // └───────────┴───────────┴───────────┴───────────┴───┴───────────┴───────────┴───────────┴──────────┘
         let expected_per_veh_data_result = df!(
-            "vehicle_id" => &["0", "1", "2", "3", "16", "28"].to_vec(),
-            "departure_time" => &[28.0, 29.0, 30.0, 31.0, 16.0, 28.0].to_vec(),
-            "travel_time" => &[67.0, 27.0, 29.0, 31.0, 56.0, 67.0].to_vec(),
-            "path_index" => &[0, 1, 1, 1, 2, 0].to_vec(),
+            "vehicle_id" => &[0, 1, 2, 3, 16, 28].to_vec(),
+            "departure_time" => &[0.0, 1.0, 2.0, 3.0, 16.0, 28.0].to_vec(),
+            "travel_time" => &[25.0, 27.0, 29.0, 31.0, 56.0, 67.0].to_vec(),
+            "path_index" => &[1, 1, 1, 1, 2, 0].to_vec(),
+            "travel_time_on_link_3_5" => &[f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, 40.0].to_vec(),
+            "travel_time_on_link_3_4" => &[5.0, 6.0, 7.0, 8.0, f64::NAN, f64::NAN].to_vec(),
+            "travel_time_on_link_2_4" => &[f64::NAN, f64::NAN, f64::NAN, f64::NAN, 40.0, f64::NAN].to_vec(),
+            "travel_time_on_link_1_2" => &[5.0, 5.0, 5.0, 5.0, 5.0, 5.0].to_vec(),
+            "travel_time_on_link_2_3" => &[5.0, 6.0, 7.0, 8.0, f64::NAN, 17.0].to_vec(),
+            "travel_time_on_link_4_5" => &[5.0, 5.0, 5.0, 5.0, 6.0, f64::NAN].to_vec(),
         )
         .expect("Failed to create expected per vehicle data result DataFrame");
 
         assert_eq!(read_per_veh_data_csv, expected_per_veh_data_result);
+
+        let read_num_veh_on_links_csv = CsvReadOptions::default()
+            .try_into_reader_with_file_path(Some(num_veh_on_links_output_path))
+            .expect("Failed to read num vehicles on links output csv file")
+            .finish()
+            .unwrap();
+
+        let expected_num_veh_on_links_result = df!(
+            "time" => &[1.0, 2.0, 3.0, 4.0, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0, 15.0, 16.0, 17.0, 19.0, 21.0, 22.0, 24.0, 25.0, 27.0, 29.0, 30.0, 34.0, 51.0, 62.0, 68.0, 91.0].to_vec(),
+            "num_vehicles_on_link_3_5" => &[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0].to_vec(),
+            "num_vehicles_on_link_3_4" => &[0,0,0,0,0,0,0,0,1,2,3,2,3,2,2,1,1,0,0,0,0,0,0,0,0,0].to_vec(),
+            "num_vehicles_on_link_2_4" => &[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0].to_vec(),
+            "num_vehicles_on_link_1_2" => &[1,2,3,4,3,2,1,0,0,0,0,0,1,1,1,0,0,0,0,1,1,0,0,0,0,0].to_vec(),
+            "num_vehicles_on_link_2_3" => &[0,0,0,0,1,2,3,4,3,2,1,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0].to_vec(),
+            "num_vehicles_on_link_4_5" => &[0,0,0,0,0,0,0,0,0,0,0,1,1,2,1,2,1,2,1,1,0,0,0,1,0,0].to_vec(),
+        ).expect("Failed to create expected num vehicles on links result DataFrame");
+
+        assert_eq!(read_num_veh_on_links_csv, expected_num_veh_on_links_result);
     }
 }

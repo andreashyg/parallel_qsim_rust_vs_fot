@@ -57,6 +57,11 @@ struct InputArgs {
     /// {replanning_variant}, {beta}, {read_from_random}, {use_random_seed} that will be replaced.
     #[arg(long)]
     pub per_veh_data_csv_output_path_pattern: String,
+    /// complete output path (including extension) for vehicles-on-links-over-time csv file.
+    /// Note: *can* contain placeholders {base_output_dir}, {experiment_set_name}, {file_name_end},
+    /// {replanning_variant}, {beta}, {read_from_random}, {use_random_seed} that will be replaced.
+    #[arg(long)]
+    pub num_veh_on_links_csv_output_path_pattern: String,
     /// optional complete path to an id store to be loaded (required when reading proto files)
     #[arg(long)]
     pub id_store_path_pattern: Option<String>,
@@ -181,6 +186,22 @@ fn main() {
     )
     .into();
 
+    let num_veh_on_links_csv_output_path_with_file_name_end =
+        replace_file_name_end_placeholder_in_path_pattern(
+            &args.num_veh_on_links_csv_output_path_pattern,
+            &global_config,
+            args.use_random_seed,
+        );
+    let num_veh_on_links_csv_output_path: PathBuf = replace_placeholders_in_path_pattern(
+        &num_veh_on_links_csv_output_path_with_file_name_end,
+        Some(&args.base_output_dir),
+        Some(&args.experiment_set_name),
+        args.beta.into(),
+        args.read_from_random.into(),
+        args.use_random_seed,
+    )
+    .into();
+
     let link_to_path_map = LinkToPathMap::named(args.link_to_path_map_name.as_str())
         .expect("Failed to load link to path map");
     let links_to_measure_time_on_list =
@@ -193,6 +214,7 @@ fn main() {
         tt_output_file_path.clone(),
         sd_output_file_path.clone(),
         per_veh_data_csv_output_path.clone(),
+        num_veh_on_links_csv_output_path.clone(),
         args.beta,
     );
 
@@ -228,9 +250,10 @@ fn main() {
     event_mgr.finish();
 
     info!(
-        "Event data extractor finished writing event data to files {},\n{},\n{}",
+        "Event data extractor finished writing event data to files {},\n{},\n{},\n{}",
         tt_output_file_path.display(),
         sd_output_file_path.display(),
-        per_veh_data_csv_output_path.display()
+        per_veh_data_csv_output_path.display(),
+        num_veh_on_links_csv_output_path.display(),
     );
 }

@@ -6,6 +6,7 @@ globals:
   tt_csv_path_pattern: "{common_extracted_data_pattern}/averageRouteTtsPerDeptime{file_name_end}.csv"
   sd_csv_path_pattern: "{common_extracted_data_pattern}/summedDepsPerTime{file_name_end}.csv"
   per_veh_data_csv_path_pattern: "{common_extracted_data_pattern}/perVehData{file_name_end}.csv"
+  num_veh_on_links_csv_path_pattern: "{common_extracted_data_pattern}/numVehOnLinks{file_name_end}.csv"
 
 param_sweep:
   betas: [ 1, 2, 4, 8, 16, 32, 64 ]
@@ -33,28 +34,37 @@ modules:
       input_file_stem_pattern: "{common_output_from_runs_pattern}/beta{beta}random{read_from_random}.output_events"
       input_file_format: xml.zst
       num_parts: 0
+      overwrites:
+        resume_failed: False
 
   # plot the measurements from the runs
   - plot_tt_and_sd_per_seed:
       type: PlotTtAndSdPerSeed
       sd_ylims: [ 0.0, 45.0 ]
       tt_ylims: [ 0.0, 110.0 ]
+      overwrites:
+        resume_failed: False
   - plot_tt_and_sd_avgd_over_seeds:
       type: PlotTtAndSdAvgdOverSeeds
       sd_ylims: [ 0.0, 45.0 ]
       tt_ylims: [ 0.0, 110.0 ]
       seeds_to_avg_over: UseRandomSeeds
+      overwrites:
+        resume_failed: False
   - plot_tt_and_sd_deviation_to_nash_boxplots:
       type: PlotTtAndSdDeviationToNashBoxplotsOverBeta
       seeds_to_avg_over: UseRandomSeeds
       sd_ylims: [ 0.0, 3.5 ]
       tt_ylims: [ 0.0, 8.5 ]
+      overwrites:
+        resume_failed: False
   - plot_tt_and_sd_deviation_to_nash_scatterplots:
       type: PlotTtAndSdDeviationToNashScatterplotsOverBeta
       seeds_to_avg_over: UseRandomSeeds
       sd_ylims: [ 0.0, 0.45 ]
       tt_ylims: [ 0.0, 1.05 ]
-
+      overwrites:
+        resume_failed: False
   #  Plot the differences to the original java runs
   - plot_tt_and_sd_diff_to_original_java_per_seed:
       type: PlotTtAndSdDiffPerSeed
@@ -65,6 +75,8 @@ modules:
       # but the automatic replacement would think so, since the experiment set has use_random_seed parameters otherwise.
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
+      overwrites:
+        resume_failed: False
 
   - plot_tt_and_sd_avgd_over_seeds_diff_to_original_java:
       type: PlotTtAndSdAvgdOverSeedsDiff
@@ -76,6 +88,8 @@ modules:
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       seeds_to_avg_over: UseRandomSeeds
+      overwrites:
+        resume_failed: False
 
   # Plot deviation box- and scatterplots of the rust runs (for different rust seeds) w.r.t. the original java runs
   # (instead of comparing to the nash flow values)
@@ -90,6 +104,8 @@ modules:
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       seeds_to_avg_over: UseRandomSeeds
+      overwrites:
+        resume_failed: False
   - plot_tt_and_sd_deviation_to_java_scatterplots:
       type: PlotTtAndSdDeviationToDiffRunScatterplotsOverBeta
       # "which_deviation" is used in the plot path pattern to denote what is being compared (can e.g. be to_original_java or so)
@@ -101,3 +117,5 @@ modules:
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/averageRouteTtsPerDeptimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring-and-brain-1/analysis/extractedData/summedDepsPerTimeBeta{beta}ReadFromRandom{read_from_random}.csv"
       seeds_to_avg_over: UseRandomSeeds
+      overwrites:
+        resume_failed: False

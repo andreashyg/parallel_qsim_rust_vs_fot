@@ -8,6 +8,7 @@ globals:
   tt_csv_path_pattern: "{common_extracted_data_pattern}/averageRouteTtsPerDeptime{file_name_end}.csv"
   sd_csv_path_pattern: "{common_extracted_data_pattern}/summedDepsPerTime{file_name_end}.csv"
   per_veh_data_csv_path_pattern: "{common_extracted_data_pattern}/perVehData{file_name_end}.csv"
+  num_veh_on_links_csv_path_pattern: "{common_extracted_data_pattern}/numVehOnLinks{file_name_end}.csv"
 
 param_sweep:
   betas: [ 1, 2, 4, 8 ]
@@ -29,16 +30,22 @@ modules:
       type: PlotTtAndSdPerSeed
       sd_ylims: [ 0.0, 45.0 ]
       tt_ylims: [ 0.0, 110.0 ]
+      overwrites:
+        resume: False
   - plot_tt_and_sd_avgd_over_seeds:
       type: PlotTtAndSdAvgdOverSeeds
       sd_ylims: [ 0.0, 45.0 ]
       tt_ylims: [ 0.0, 110.0 ]
       seeds_to_avg_over: ReadFromRandomSeedIndices
+      overwrites:
+        resume: False
   - plot_tt_and_sd_deviation_to_nash_boxplots:
       type: PlotTtAndSdDeviationToNashBoxplotsOverBeta
       seeds_to_avg_over: ReadFromRandomSeedIndices
       sd_ylims: [ 0.0, 3.5 ]
       tt_ylims: [ 0.0, 8.5 ]
+      overwrites:
+        resume: False
   - plot_tt_and_sd_deviation_to_nash_scatterplots:
       type: PlotTtAndSdDeviationToNashScatterplotsOverBeta
       seeds_to_avg_over: ReadFromRandomSeedIndices
@@ -55,6 +62,8 @@ modules:
       tt_ylims: [ -3.3, 4.7 ]
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-original-settings/analysis/extractedData/averageRouteTtsPerDeptime{file_name_end}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-original-settings/analysis/extractedData/summedDepsPerTime{file_name_end}.csv"
+      overwrites:
+        resume: False
 
   #  Plot the differences to the runs with only leg scoring (i.e., still with brainExpBeta=10)
   - plot_tt_and_sd_diff_to_only_leg_scoring_per_seed:
@@ -64,6 +73,8 @@ modules:
       tt_ylims: [ -3.3, 4.7 ]
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring/analysis/extractedData/averageRouteTtsPerDeptime{file_name_end}.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-java-output-only-leg-scoring/analysis/extractedData/summedDepsPerTime{file_name_end}.csv"
+      overwrites:
+        resume: False
 
   # Plot the differences per seed to theresas runs (of course also with original settings)
   - plot_tt_and_sd_diff_to_theresas_runs_per_seed:
@@ -73,3 +84,5 @@ modules:
       tt_ylims: [ -3.3, 4.7 ]
       secondary_input_tt_csv_path_pattern: "{base_output_dir}/analyzing-theresas-java-output-original-settings/analysis/extractedData/averageRouteTtsPerDeptime{file_name_end}ReformattedTheresasData.csv"
       secondary_input_sd_csv_path_pattern: "{base_output_dir}/analyzing-theresas-java-output-original-settings/analysis/extractedData/summedDepsPerTime{file_name_end}ReformattedTheresasData.csv"
+      overwrites:
+        resume: False

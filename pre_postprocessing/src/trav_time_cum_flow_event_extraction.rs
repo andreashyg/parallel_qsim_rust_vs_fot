@@ -340,10 +340,7 @@ impl TravelTimeAndSumDepPerPathCSVWriter {
                                     .time
                                     .saturating_sub(entry_time.as_duration())
                                     .as_duration();
-                                info!(
-                                    "Vehicle {} left link {} after entering at time {}, travel time: {:?}",
-                                    e.vehicle, e.link, entry_time, travel_time
-                                );
+
                                 time_entry.insert(TimeStatus::HasExited(travel_time));
                             }
                             TimeStatus::HasExited(_travel_time) => {
@@ -800,7 +797,6 @@ mod test {
     use std::fs::create_dir_all;
     use std::path::PathBuf;
 
-    // FIXME this test will fail since I added new columns
     /// test the travel time per path extractor.
     /// Reads a simplified/shortened events file based on a run on the braess network, and verifies
     /// that the (avg) travel times (per path) extracted match the expected results.
@@ -859,7 +855,7 @@ mod test {
         // traffic and leaves traffic times) of vehicles 0, 1, 2, 3, 16 and 28, respectively in the
         // simplified_braess_events.xml file; and the path the vehicles took
         // ┌────────────────┬─────────────────────┬────────────────────┬────────────────────┬─────────────────┐
-        // │ departure_time ┆ avg_travel_time_pat ┆ avg_travel_time_pa ┆ avg_travel_time_pa ┆ avg_travel_time │  and some further columsn for avg tt on specific links
+        // │ departure_time ┆ avg_travel_time_pat ┆ avg_travel_time_pa ┆ avg_travel_time_pa ┆ avg_travel_time │  and some further columns for avg tt on specific links
         // │ ---            ┆ h_0                 ┆ th_1               ┆ th_2               ┆ ---             │
         // │ f64            ┆ ---                 ┆ ---                ┆ ---                ┆ f64             │
         // │                ┆ f64                 ┆ f64                ┆ f64                ┆                 │

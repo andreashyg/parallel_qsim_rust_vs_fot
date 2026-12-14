@@ -561,7 +561,7 @@ fn get_tt_and_sd_csv_path_patterns(
     config: &Config,
     global_config: &GlobalConfig,
     module: &dyn Module,
-) -> Result<(String, String, String), String> {
+) -> Result<(String, String, String, String), String> {
     // gets the tt_csv_path_pattern and sd_csv_path_pattern from the expset-configs globals, or
     // from the module's overwrites, if existing.
     // Then, replaces the placeholders {common_output_from_runs_pattern}, {common_extracted_data_pattern},
@@ -588,11 +588,23 @@ fn get_tt_and_sd_csv_path_patterns(
             .as_str()
             .ok_or("per_veh_data_csv_path_pattern must be a string")?,
     )?;
-
+    let num_veh_on_links_csv_output_path_pattern = global_config.replace_common_pattern(
+        module
+            .get_expset_config_global_parameter_or_overwrite(
+                config,
+                "num_veh_on_links_csv_path_pattern",
+            )?
+            .as_str()
+            .ok_or("num_veh_on_links_csv_path_pattern must be a string")?,
+    )?;
+    // this is a stupid way to handle this, since there might be modules that don't need all of these (plotting modules for example), but
+    //  because of this function, any experiment set needs to provide all these. But I guess at the same time, the first two can only be
+    //  generated together with the other two, so generally, they will either all exist or none of them.
     Ok((
         tt_csv_output_path_pattern,
         sd_csv_output_path_pattern,
         per_veh_data_csv_output_path_pattern,
+        num_veh_on_links_csv_output_path_pattern,
     ))
 }
 
@@ -776,7 +788,8 @@ impl Module for ExtractMeasurementsFromEvents {
     /// 3. `tt_csv_output_path_pattern` (read from expset-configs globals, or from the module's overwrites, if existing)
     /// 4. `sd_csv_output_path_pattern` (read from expset-configs globals, or from the module's overwrites, if existing)
     /// 5. `per_veh_data_csv_output_path_pattern` (read from expset-configs globals, or from the module's overwrites, if existing)
-    /// 6. `num_parts` (read from module field)
+    /// 6. `num_veh_on_links_csv_output_path_pattern` (read from expset-configs globals, or from the module's overwrites, if existing)
+    /// 7. `num_parts` (read from module field)
     fn get_extra_str_args(
         &self,
         config: &Config,
@@ -788,6 +801,7 @@ impl Module for ExtractMeasurementsFromEvents {
             tt_csv_output_path_pattern,
             sd_csv_output_path_pattern,
             per_veh_data_csv_output_path_pattern,
+            num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
 
         // the input file stem pattern is used to find the input files.
@@ -805,6 +819,7 @@ impl Module for ExtractMeasurementsFromEvents {
             tt_csv_output_path_pattern,
             sd_csv_output_path_pattern,
             per_veh_data_csv_output_path_pattern,
+            num_veh_on_links_csv_output_path_pattern,
             self.num_parts.ok_or("num_parts must be set")?.to_string(),
         ]))
     }
@@ -999,6 +1014,7 @@ impl Module for PlotTtAndSdPerSeed {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         Ok(Some(vec![
             tt_csv_input_path_pattern,
@@ -1044,6 +1060,7 @@ impl Module for PlotTtAndSdDiffPerSeed {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
 
         let secondary_input_tt_csv_path_pattern = global_config.replace_common_pattern(
@@ -1102,6 +1119,7 @@ impl Module for PlotTtAndSdAvgdOverSeeds {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         let seeds_to_use_as_space_sep_str =
             self.seeds_to_avg_over.get_seeds_to_use_as_str(config)?;
@@ -1166,6 +1184,7 @@ impl Module for PlotTtAndSdAvgdOverSeedsDiff {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
 
         let secondary_input_tt_csv_path_pattern = global_config.replace_common_pattern(
@@ -1244,6 +1263,7 @@ impl Module for PlotTtAndSdDeviationToNashBoxplotsOverBeta {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         let seeds_to_use_as_space_sep_str =
             self.seeds_to_avg_over.get_seeds_to_use_as_str(config)?;
@@ -1311,6 +1331,7 @@ impl Module for PlotTtAndSdDeviationToNashScatterplotsOverBeta {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         let seeds_to_use_as_space_sep_str =
             self.seeds_to_avg_over.get_seeds_to_use_as_str(config)?;
@@ -1383,6 +1404,7 @@ impl Module for PlotTtAndSdDeviationToDiffRunBoxplotsOverBeta {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         let secondary_input_tt_csv_path_pattern = global_config.replace_common_pattern(
             self.secondary_input_tt_csv_path_pattern
@@ -1537,6 +1559,7 @@ impl Module for PlotTtAndSdDeviationToDiffRunScatterplotsOverBeta {
             tt_csv_input_path_pattern,
             sd_csv_input_path_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         let secondary_input_tt_csv_path_pattern = global_config.replace_common_pattern(
             self.secondary_input_tt_csv_path_pattern
@@ -1613,6 +1636,7 @@ impl Module for ReformatOriginalExtractedMeasurements {
             reformatted_tt_csv_file_pattern,
             reformatted_sd_csv_file_pattern,
             _per_veh_data_csv_input_path_pattern,
+            _num_veh_on_links_csv_output_path_pattern,
         ) = get_tt_and_sd_csv_path_patterns(config, global_config, self)?;
         // replace placeholders in file name
         let original_tt_tsv_file_pattern = global_config.replace_common_pattern(

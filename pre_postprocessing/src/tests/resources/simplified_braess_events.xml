@@ -47,7 +47,6 @@
     <event time="22" type="entered link" link="2_4" vehicle="16"/>
     <event time="22" type="left link" link="3_4" vehicle="2"/>
     <event time="22" type="entered link" link="4_5" vehicle="2"/>
-    <event time="22" type="entered link" link="2_4" vehicle="16"/>
     <event time="24" type="left link" link="4_5" vehicle="1"/>
     <event time="24" type="entered link" link="5_6" vehicle="1"/>
     <event time="25" type="left link" link="3_4" vehicle="3"/>
@@ -71,7 +70,6 @@
     <event time="34" type="vehicle leaves traffic" person="3" link="5_6" vehicle="3" networkMode="car"
            relativePosition="1"/>
     <event time="51" type="left link" link="2_3" vehicle="28"/>
-    <event time="51" type="entered link" link="3_5" vehicle="28"/>
     <event time="51" type="entered link" link="3_5" vehicle="28"/>
     <event time="62" type="left link" link="2_4" vehicle="16"/>
     <event time="62" type="entered link" link="4_5" vehicle="16"/>

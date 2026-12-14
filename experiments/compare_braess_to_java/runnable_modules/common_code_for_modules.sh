@@ -98,7 +98,7 @@ run_callback_for_parameter_arrays_parallel() {
 
   echo "The output from this callback would be mixed from multiple parallel jobs. Therefore, it is written to the following files instead (similar files exist for stderr):"
   parallel --memsuspend 15G \
-    --will-cite --eta -j "${max_parallel_jobs}" \
+    --will-cite -j "${max_parallel_jobs}" \
     "${resume_arg[@]}" \
     --joblog "${joblog_path}" \
     --line-buffer \

@@ -34,6 +34,8 @@ modules:
       input_file_stem_pattern: "{common_output_from_runs_pattern}/events/events"
       input_file_format: xml.zst
       num_parts: 1
+      overwrites:
+        resume_failed: false
 
   # Plot the measurements from the runs
   - plot_tt_and_sd_per_seed:

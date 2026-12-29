@@ -146,6 +146,31 @@ per-process log files in the output directory.
 The suffix `-dirty` means the binary was built with uncommitted changes to tracked files; `-nogit` means no git metadata
 was available at build time.
 
+## Run experiment sets with Slurm
+
+`experiment_machine` normally runs configured modules in order and uses GNU parallel for each module's parameter
+sweep. To submit just one module as a Slurm array, build the binary on the cluster and run:
+
+```shell
+./target/release/experiment_machine \
+  --experiment-set-config-file experiments/compare_braess_to_java/experiment_sets/my-set.yaml \
+  --global-config-file experiments/compare_braess_to_java/experiment_sets/no-spillback-scenario/global_config.yaml \
+  --slurmrun-module run_rust_based_on_java_output \
+  --slurm-concurrency 8 \
+  --sbatch-arg=--time=12:00:00 \
+  --sbatch-arg=--mem=32G
+```
+
+Each Slurm array task runs one effective parameter combination for the selected module. Use `--sbatch-arg` once per
+additional `sbatch` option to set the partition, time, memory, and other site-specific requirements. The executable,
+configs, source tree, and output directory must be accessible from the compute nodes; the job runs from the directory
+where `experiment_machine` was launched. Slurm stdout/stderr logs are written below
+`<base_output_dir>/<experiment_set_name>/slurm_logs/`.
+
+After the array finishes successfully, pass `--reuse-module <module-id>` to run the full module sequence while skipping
+that module. Reuse is allowed only when every expected array task has a success marker for the byte-identical
+experiment-set and global configs. Normal execution (no Slurm/reuse option) remains unchanged.
+
 ## Create input files
 
 Inputs can be loaded from XML or converted to protobuf for faster reading. To create protobuf files, run:

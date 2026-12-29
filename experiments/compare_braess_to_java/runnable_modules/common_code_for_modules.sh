@@ -85,16 +85,51 @@ run_callback_for_parameter_arrays_parallel() {
   results_dir="${results_dir//\{base_output_dir\}/$base_output_dir}"
   results_dir="${results_dir//\{module_id\}/$module_id_q}"
 
-  if [[ "$script_type" == "rust" ]]; then
+  if [[ "$script_type" == "rust" && -z "${EXPERIMENT_MACHINE_SLURM_ARRAY_TASK_INDEX:-}" ]]; then
     echo "Building Rust binaries before running parallel jobs..."
     cargo build --release --bins
     echo "Finished building Rust binaries."
-  elif [[ "$script_type" == "java" ]]; then
+  elif [[ "$script_type" == "java" && -z "${EXPERIMENT_MACHINE_SLURM_ARRAY_TASK_INDEX:-}" ]]; then
     echo "Building Java binaries before running parallel jobs..."
     JAVA_HOME=/home/andreas/.jdks/ms-25.0.4.1 ./java_matsim/mvnw -f ./java_matsim/pom.xml -DskipTests package
     echo "Finished building Java binaries."
   fi
   echo "Starting parallel execution of callback '$actual_callback' for all parameter combinations..."
+
+  if [[ -n "${EXPERIMENT_MACHINE_SLURM_ARRAY_TASK_INDEX:-}" ]]; then
+    local task_index="${EXPERIMENT_MACHINE_SLURM_ARRAY_TASK_INDEX}"
+    local beta_count="${#betas_ref[@]}"
+    local java_seed_count="${#java_seed_indices_ref[@]}"
+    local rust_seed_count="${#rust_seeds_ref[@]}"
+    local combination_count=$((beta_count * java_seed_count * rust_seed_count))
+
+    if [[ ! "$task_index" =~ ^[0-9]+$ ]] || (( task_index >= combination_count )); then
+      echo "Invalid Slurm array task index '$task_index' for $combination_count combinations." >&2
+      rm -f "$failure_log"
+      unset FAILURE_LOG_FILE
+      return 2
+    fi
+
+    local beta_index=$((task_index / (java_seed_count * rust_seed_count)))
+    local java_seed_index=$(((task_index / rust_seed_count) % java_seed_count))
+    local rust_seed_index=$((task_index % rust_seed_count))
+    local task_status=0
+
+    echo "Running Slurm array task $((task_index + 1))/$combination_count..."
+    "$actual_callback" \
+      "${betas_ref[$beta_index]}" \
+      "${java_seed_indices_ref[$java_seed_index]}" \
+      "${rust_seeds_ref[$rust_seed_index]}" \
+      "$global_config_path" \
+      "$experiment_set_name" \
+      "$base_output_dir" \
+      "$@" || task_status=$?
+
+    import_failure_log "$failure_log"
+    rm -f "$failure_log"
+    unset FAILURE_LOG_FILE
+    return "$task_status"
+  fi
 
   echo "The output from this callback would be mixed from multiple parallel jobs. Therefore, it is written to the following files instead (similar files exist for stderr):"
   parallel --memsuspend 15G \

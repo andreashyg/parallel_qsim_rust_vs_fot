@@ -92,6 +92,7 @@ impl ModuleConfigEntry {
         global_config_path: &str,
         resume: bool,
         resume_failed: bool,
+        array_task_index: Option<usize>,
     ) -> Result<(), String> {
         self.module.run(
             config,
@@ -100,6 +101,7 @@ impl ModuleConfigEntry {
             &self.module_id,
             resume,
             resume_failed,
+            array_task_index,
         )
     }
 }
@@ -206,9 +208,102 @@ impl Config {
                 global_config_path,
                 resume,
                 resume_failed,
+                None,
             )?;
         }
         Ok(())
+    }
+
+    pub fn run_all_modules_except(
+        &self,
+        global_config: &GlobalConfig,
+        global_config_path: &str,
+        resume: bool,
+        resume_failed: bool,
+        skipped_module_id: &str,
+    ) -> Result<(), String> {
+        for module_entry in &self.modules {
+            if module_entry.module_id != skipped_module_id {
+                module_entry.run_with_module_id(
+                    self,
+                    global_config,
+                    global_config_path,
+                    resume,
+                    resume_failed,
+                    None,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn module_parameter_combination_count(&self, module_id: &str) -> Result<usize, String> {
+        let module_entry = self.module_entry(module_id)?;
+        let sweeps = self.effective_module_sweeps(module_entry.module.as_ref())?;
+        sweeps.iter().try_fold(1usize, |count, values| {
+            count
+                .checked_mul(values.len())
+                .ok_or_else(|| "Parameter sweep has too many combinations".to_string())
+        })
+    }
+
+    pub fn run_module_array_task(
+        &self,
+        global_config: &GlobalConfig,
+        global_config_path: &str,
+        module_id: &str,
+        task_index: usize,
+    ) -> Result<(), String> {
+        let module_entry = self.module_entry(module_id)?;
+        let combination_count = self.module_parameter_combination_count(module_id)?;
+        if task_index >= combination_count {
+            return Err(format!(
+                "Array task index {task_index} is out of range for module '{module_id}' \
+                 with {combination_count} parameter combinations"
+            ));
+        }
+        module_entry.run_with_module_id(
+            self,
+            global_config,
+            global_config_path,
+            false,
+            false,
+            Some(task_index),
+        )
+    }
+
+    pub fn module_script_type(&self, module_id: &str) -> Result<String, String> {
+        Ok(self
+            .module_entry(module_id)?
+            .module
+            .get_bash_function()
+            .script_type()
+            .to_string())
+    }
+
+    fn module_entry(&self, module_id: &str) -> Result<&ModuleConfigEntry, String> {
+        self.modules
+            .iter()
+            .find(|entry| entry.module_id == module_id)
+            .ok_or_else(|| format!("No module with id '{module_id}' exists in the config"))
+    }
+
+    fn effective_module_sweeps(&self, module: &dyn Module) -> Result<[Vec<Value>; 3], String> {
+        let overwrites = module.get_param_sweep_overwrites().unwrap_or_default();
+        ["betas", "read_from_random_seed_indices", "use_random_seeds"]
+            .map(|key| {
+                let values = overwrites.get(key).cloned().map(Ok).unwrap_or_else(|| {
+                    self.get_expset_config_param_sweep_parameter(key).cloned()
+                })?;
+                if values.is_empty() {
+                    return Err(format!("param_sweep.{key} must not be empty"));
+                }
+                Ok(values)
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?
+            .try_into()
+            .map_err(|_| "Expected exactly three parameter sweep dimensions".to_string())
     }
 }
 
@@ -248,10 +343,8 @@ impl SeedsToAvgOver {
         Ok(seeds_to_use_atoms?.join(" "))
     }
 
-    /// Get an overwrites HashMap to replace the param sweep field for the seeds to avg over/use
-    /// with a single value (given as an argument to this function).
-    /// Specifically, it looks like this: {use_random_seeds: use_random_seeds=(AvgOverAll)} or
-    /// similar for read_from_random.
+    /// Get an overwrite replacing the param sweep field for the seeds to avg over/use with a
+    /// single value (given as an argument to this function).
     /// Motivation: The param sweep seeds are passed as an extra argument, for example,
     /// since a module might average over all those seeds itself. Therefore, we overwrite that
     /// param sweep field with a single value like "AvgOverAll" or "UseAll", so that the
@@ -259,7 +352,7 @@ impl SeedsToAvgOver {
     fn get_param_sweep_overwrites(
         &self,
         name_for_param_sweep_overwrite: &str,
-    ) -> HashMap<String, String> {
+    ) -> HashMap<String, Vec<Value>> {
         // this is the name of the param sweep values that will be replaced
         // by a value such as "AvgOverAll" or "UseAll" in the actual param sweep
         let seeds_to_use_field_name = self.get_seeds_to_use_field_name();
@@ -269,20 +362,10 @@ impl SeedsToAvgOver {
         // called once per cartesian product of the other parameters. Therefore, we overwrite
         // the param_sweep field for those seeds to a single value like "AvgOverAll" or
         // "UseAll".
-        let seeds_to_use_decl_overwrite = format!(
-            "{}=({})", // overwrite the param sweep field for the seeds that are passed extra with smth like "AvgOverAll"
-            seeds_to_use_field_name,
-            bash_utils::yaml_value_as_shell_atom(&Value::String(
-                name_for_param_sweep_overwrite.to_string()
-            ))
-            .expect("Failed to convert name_for_param_sweep_overwrite to shell atom")
-        );
-        let overwrites = HashMap::from_iter([(
+        HashMap::from_iter([(
             seeds_to_use_field_name.to_string(),
-            seeds_to_use_decl_overwrite,
-        )]);
-
-        overwrites
+            vec![Value::String(name_for_param_sweep_overwrite.to_string())],
+        )])
     }
 }
 
@@ -301,6 +384,7 @@ pub trait Module: Debug {
         module_id: &str,
         resume: bool,
         resume_failed: bool,
+        array_task_index: Option<usize>,
     ) -> Result<(), String> {
         // The function to be run
         let bash_function = self.get_bash_function();
@@ -314,6 +398,7 @@ pub trait Module: Debug {
             resume_failed,
             self.get_extra_str_args(config, global_config)?, // is None by default
             self.get_param_sweep_overwrites(),               // also None by default
+            array_task_index,
         )
     }
 
@@ -335,7 +420,7 @@ pub trait Module: Debug {
     /// only once but iterate through all use_random_seeds itself. Such modules will then overwrite
     /// the param sweep value for use_random_seed to be a single value (e.g. None or AvgOverAll),
     /// so that the bash function is only called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         None
     }
 
@@ -728,15 +813,13 @@ impl Module for RunDresdenScenario {
         ]))
     }
 
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         // this module doesn't use any java seeds, because there is a single input run that is used.
         // So we overwrite the read_from_random_seed_indices variable to contain only one parameter,
         // so that the bash function is only called once per cartesian product of the other parameters
-        let read_from_random_seed_decl_overwrite =
-            "read_from_random_seed_indices=(None)".to_string();
         Some(HashMap::from_iter([(
             "read_from_random_seed_indices".to_string(),
-            read_from_random_seed_decl_overwrite.clone(),
+            vec![Value::String("None".to_string())],
         )]))
     }
 
@@ -972,14 +1055,13 @@ impl Module for PrepareOriginalPopulation {
         ]))
     }
 
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         // this module doesn't use any rust seeds, because it only edits the input population.
         // So we overwrite the use_random_seeds variable to contain only one parameter, so that the bash
         // function is only called once per cartesian product of the other parameters
-        let use_random_seed_decl_overwrite = "use_random_seeds=(None)".to_string();
         Some(HashMap::from_iter([(
             "use_random_seeds".to_string(),
-            use_random_seed_decl_overwrite.clone(),
+            vec![Value::String("None".to_string())],
         )]))
     }
 
@@ -1141,7 +1223,7 @@ impl Module for PlotTtAndSdAvgdOverSeeds {
     ///     the module's `seeds_to_avg_over` field.
     ///     Note: the get_extra_str_args method provides those seeds as a space-separated string to
     ///     the bash function, so that the plotting fct knows which seeds to average over.s
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         Some(
             self.seeds_to_avg_over
                 .get_param_sweep_overwrites("AvgOverAll"),
@@ -1222,7 +1304,7 @@ impl Module for PlotTtAndSdAvgdOverSeedsDiff {
     ///     the module's `seeds_to_avg_over` field.
     ///     Note: the get_extra_str_args method provides those seeds as a space-separated string to
     ///     the bash function, so that the plotting fct knows which seeds to average over.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         Some(
             self.seeds_to_avg_over
                 .get_param_sweep_overwrites("AvgOverAll"),
@@ -1289,11 +1371,14 @@ impl Module for PlotTtAndSdDeviationToNashBoxplotsOverBeta {
     ///     the plotting function will use all those betas itself.
     /// Motivation: the plotting function will use all betas and seeds_to_avg_over itself, so the
     /// bash function should only be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let mut overwrites = self.seeds_to_avg_over.get_param_sweep_overwrites("UseAll");
         // each plot contains all betas, so replace the beta array by a single value "UseAll"
         // (it will never be read, but the important part is that it is only one value)
-        overwrites.insert("betas".to_string(), "betas=(UseAll)".to_string());
+        overwrites.insert(
+            "betas".to_string(),
+            vec![Value::String("UseAll".to_string())],
+        );
         Some(overwrites)
     }
 
@@ -1357,13 +1442,16 @@ impl Module for PlotTtAndSdDeviationToNashScatterplotsOverBeta {
     ///     the plotting function will use all those betas itself.
     /// Motivation: the plotting function uses all betas and seeds_to_avg_over itself, so the bash
     /// function should only be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let mut overwrites = self
             .seeds_to_avg_over
             .get_param_sweep_overwrites("AvgOverAll");
         // each plot contains all betas, so replace the beta array by a single value "UseAll"
         // (it will never be read, but the important part is that it is only one value)
-        overwrites.insert("betas".to_string(), "betas=(UseAll)".to_string());
+        overwrites.insert(
+            "betas".to_string(),
+            vec![Value::String("UseAll".to_string())],
+        );
         Some(overwrites)
     }
 
@@ -1443,11 +1531,14 @@ impl Module for PlotTtAndSdDeviationToDiffRunBoxplotsOverBeta {
     ///     the plotting function will use all those betas itself.
     /// Motivation: the plotting function uses all betas and seeds_to_avg_over itself, so the bash
     /// function should only be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let mut overwrites = self.seeds_to_avg_over.get_param_sweep_overwrites("UseAll");
         // each plot contains all betas, so replace the beta array by a single value "UseAll"
         // (it will never be read, but the important part is that it is only one value)
-        overwrites.insert("betas".to_string(), "betas=(UseAll)".to_string());
+        overwrites.insert(
+            "betas".to_string(),
+            vec![Value::String("UseAll".to_string())],
+        );
         Some(overwrites)
     }
 
@@ -1511,14 +1602,17 @@ impl Module for PlotLinkTravelTimeDeviationToSpecificRunBoxplot {
     ///     the plotting function will use all those betas itself.
     /// Motivation: the plotting function uses all betas and seeds_to_avg_over itself, so the bash
     /// function should only be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let mut overwrites = SeedsToAvgOver::UseRandomSeeds.get_param_sweep_overwrites("UseAll");
         // each plot contains all betas, so replace the beta array by a single value "UseAll"
         // (it will never be read, but the important part is that it is only one value)
-        overwrites.insert("betas".to_string(), "betas=(UseAll)".to_string());
+        overwrites.insert(
+            "betas".to_string(),
+            vec![Value::String("UseAll".to_string())],
+        );
         overwrites.insert(
             "read_from_random_seed_indices".to_string(),
-            "read_from_random_seed_indices=(None)".to_string(),
+            vec![Value::String("None".to_string())],
         );
         Some(overwrites)
     }
@@ -1598,13 +1692,16 @@ impl Module for PlotTtAndSdDeviationToDiffRunScatterplotsOverBeta {
     ///     the plotting function will use all those betas itself.
     /// Motivation: the plotting function uses all betas and seeds_to_avg_over itself, so the bash
     /// function should only be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let mut overwrites = self
             .seeds_to_avg_over
             .get_param_sweep_overwrites("AvgOverAll");
         // each plot contains all betas, so replace the beta array by a single value "UseAll"
         // (it will never be read, but the important part is that it is only one value)
-        overwrites.insert("betas".to_string(), "betas=(UseAll)".to_string());
+        overwrites.insert(
+            "betas".to_string(),
+            vec![Value::String("UseAll".to_string())],
+        );
         Some(overwrites)
     }
 
@@ -1661,11 +1758,10 @@ impl Module for ReformatOriginalExtractedMeasurements {
     /// 1. The `use_random_seeds` parameter will be overwritten to contain only the value "None",
     ///     since this module doesn't use any use_random seeds, and the bash function should only
     ///    be called once per cartesian product of the other parameters.
-    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, String>> {
-        let use_random_seeds_decl_overwrite = "use_random_seeds=(None)".to_string();
+    fn get_param_sweep_overwrites(&self) -> Option<HashMap<String, Vec<Value>>> {
         let overwrites = HashMap::from_iter([(
             "use_random_seeds".to_string(),
-            use_random_seeds_decl_overwrite.clone(),
+            vec![Value::String("None".to_string())],
         )]);
         Some(overwrites)
     }
@@ -1693,6 +1789,26 @@ mod tests {
                 .expect("Failed to open test config file"),
         )
         .expect("Failed to parse test config file");
+        assert_eq!(
+            parsed_config
+                .module_parameter_combination_count(
+                    "replace_activity_times_and_add_access_egress_legs_in_population"
+                )
+                .expect("Failed to count prepare-module combinations"),
+            3
+        );
+        assert_eq!(
+            parsed_config
+                .module_parameter_combination_count("run_rust_based_on_java_output")
+                .expect("Failed to count simulation-module combinations"),
+            6
+        );
+        assert_eq!(
+            parsed_config
+                .module_parameter_combination_count("plot_tt_and_sd_avgd_over_seeds")
+                .expect("Failed to count plot-module combinations"),
+            3
+        );
 
         let expected_config = Config {
             globals: Some(HashMap::from([
